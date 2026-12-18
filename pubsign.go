@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Trooth, LLC
 
 // Package pubsign implements a zero-dependency reference checker for the
-// Public Sign (_pubsign) v1 protocol (IETF draft-heggie-pubsign-00,
+// Public Sign (_pubsign) v1 protocol (IETF draft-heggie-pubsign-01,
 // RFC 9421 Ed25519 HTTP Message Signatures, RFC 9530 Content-Digest).
 package pubsign
 
