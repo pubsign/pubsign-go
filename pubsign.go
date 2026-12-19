@@ -17,20 +17,22 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 )
 
-const Version = "0.2.1"
+const Version = "1.1.0"
 
 type DNSRecord struct {
-	Version string
-	Alg     string
-	KeyB64  string
-	PubKey  ed25519.PublicKey
-	JWKS    string
+	Version       string
+	Alg           string
+	KeyB64        string
+	KeyThumbprint string
+	PubKey        ed25519.PublicKey
+	JWKS          string
 }
 
 type JWK struct {
@@ -95,10 +97,24 @@ func normalizeDomain(d string) string {
 	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(d)), ".")
 }
 
+func isAllZero32(b []byte) bool {
+	for _, v := range b {
+		if v != 0 {
+			return false
+		}
+	}
+	return true
+}
+
 // ParseDNSRecord parses and validates a _pubsign DNS TXT record.
 func ParseDNSRecord(txt, domain, dnsCNAME string) (DNSRecord, error) {
 	if strings.TrimSpace(dnsCNAME) != "" {
 		return DNSRecord{}, errors.New("origin_mismatch: CNAME delegation forbidden on _pubsign")
+	}
+	for i := 0; i < len(txt); i++ {
+		if txt[i] < 0x20 || txt[i] > 0x7E {
+			return DNSRecord{}, errors.New("invalid_dns_record: TXT record contains non-ASCII or control characters")
+		}
 	}
 	if len(txt) > 254 {
 		return DNSRecord{}, errors.New("invalid_dns_record: TXT record exceeds 254 octets")
@@ -113,17 +129,36 @@ func ParseDNSRecord(txt, domain, dnsCNAME string) (DNSRecord, error) {
 		if !ok {
 			return DNSRecord{}, errors.New("invalid_dns_record: malformed tag")
 		}
-		parts[strings.TrimSpace(k)] = strings.TrimSpace(v)
+		key := strings.TrimSpace(k)
+		if _, exists := parts[key]; exists {
+			return DNSRecord{}, fmt.Errorf("invalid_dns_record: duplicate tag %s", key)
+		}
+		parts[key] = strings.TrimSpace(v)
 	}
 	if parts["v"] != "pubsign1" {
 		return DNSRecord{}, errors.New("invalid_dns_record: version must be pubsign1")
 	}
-	if parts["alg"] != "ed25519" {
-		return DNSRecord{}, errors.New("invalid_dns_record: alg must be ed25519")
+	alg := parts["alg"]
+	if alg != "ed25519" && alg != "ml-dsa-65" {
+		return DNSRecord{}, errors.New("invalid_dns_record: unsupported alg")
 	}
-	rawKey, err := base64.RawURLEncoding.DecodeString(parts["k"])
-	if err != nil || len(rawKey) != ed25519.PublicKeySize {
-		return DNSRecord{}, errors.New("invalid_dns_record: k must be 32-byte base64url Ed25519 public key")
+	var pubKey ed25519.PublicKey
+	if kVal := parts["k"]; kVal != "" {
+		rawKey, err := base64.RawURLEncoding.DecodeString(kVal)
+		if err != nil || len(rawKey) != ed25519.PublicKeySize || isAllZero32(rawKey) {
+			return DNSRecord{}, errors.New("invalid_dns_record: k must be non-zero 32-byte base64url Ed25519 public key")
+		}
+		pubKey = ed25519.PublicKey(rawKey)
+	}
+	khVal := parts["kh"]
+	if khVal != "" {
+		rawKh, err := base64.RawURLEncoding.DecodeString(khVal)
+		if err != nil || len(rawKh) != 32 || len(khVal) != 43 {
+			return DNSRecord{}, errors.New("invalid_dns_record: kh must be 43-char base64url SHA-256 thumbprint")
+		}
+	}
+	if alg == "ed25519" && parts["k"] == "" && khVal == "" {
+		return DNSRecord{}, errors.New("invalid_dns_record: missing k or kh for ed25519")
 	}
 	u, err := url.Parse(parts["jwks"])
 	if err != nil || u.Scheme != "https" || u.Path != "/.well-known/pubsign" {
@@ -135,11 +170,12 @@ func ParseDNSRecord(txt, domain, dnsCNAME string) (DNSRecord, error) {
 		return DNSRecord{}, errors.New("origin_mismatch: jwks host does not match domain")
 	}
 	return DNSRecord{
-		Version: parts["v"],
-		Alg:     parts["alg"],
-		KeyB64:  parts["k"],
-		PubKey:  ed25519.PublicKey(rawKey),
-		JWKS:    parts["jwks"],
+		Version:       parts["v"],
+		Alg:           alg,
+		KeyB64:        parts["k"],
+		KeyThumbprint: khVal,
+		PubKey:        pubKey,
+		JWKS:          parts["jwks"],
 	}, nil
 }
 
@@ -290,10 +326,14 @@ func CheckResponse(in ResponseInput) CheckResult {
 	return CheckResult{OK: true}
 }
 
-// CheckLiveDomain queries the public Public Sign Conformance API with a 5-second timeout.
+// CheckLiveDomain queries the Public Sign Conformance API (overridable via PUBSIGN_API_ENDPOINT) with a 5-second timeout.
 func CheckLiveDomain(ctx context.Context, domain string) (LiveResult, error) {
 	client := &http.Client{Timeout: 5 * time.Second}
-	u := "https://pubsign.org/api/v1/check?domain=" + url.QueryEscape(domain)
+	base := strings.TrimRight(os.Getenv("PUBSIGN_API_ENDPOINT"), "/")
+	if base == "" {
+		base = "https://pubsign.org/api/v1/check"
+	}
+	u := base + "?domain=" + url.QueryEscape(domain)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return LiveResult{}, err
