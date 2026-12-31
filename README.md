@@ -1,60 +1,55 @@
-# `pubsign-go` (Official Go SDK)
+# pubsign-go
 
-Zero-dependency Go 1.22+ reference checker for **Public Sign (`_pubsign`) v1** (IETF `draft-heggie-pubsign-01`, RFC 9421 Ed25519 HTTP Message Signatures, RFC 9530 Content-Digest).
+[![Go Conformance CI](https://github.com/pubsign/pubsign-go/actions/workflows/ci.yml/badge.svg)](https://github.com/pubsign/pubsign-go/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-- **Documentation:** [docs.pubsign.org](https://docs.pubsign.org/)
-- **Live Checker & Conformance:** [pubsign.org](https://pubsign.org/)
-- **Core Spec & Conformance Suite:** [pubsign/pubsign](https://github.com/pubsign/pubsign)
-- **Conformance:** Passes all 10/10 Golden Conformance Vectors (`POS-01` to `POS-02`, `NEG-01` to `NEG-08`, including IDNA2008 Punycode homograph protection)
-- **License:** [Apache-2.0](https://github.com/pubsign/pubsign-go/blob/main/LICENSE)
+The official zero-dependency Go SDK for [Public Sign (`_pubsign`)](https://pubsign.org) v1 (RFC 9421 Ed25519 HTTP Message Signatures + RFC 9530 Content-Digest + DNS TXT key anchoring).
 
-## Install
+## Requirements
 
-```bash
-go get github.com/pubsign/pubsign-go@latest
+- Go **1.22+** (standard library only; zero third-party dependencies)
+
+## Installation
+
+```sh
+go get github.com/pubsign/pubsign-go
 ```
 
-## Quick Start
-
-### Check a Live Domain
+## Usage
 
 ```go
 package main
 
 import (
-	"context"
 	"fmt"
-	"log"
-
-	pubsign "github.com/pubsign/pubsign-go"
+	"github.com/pubsign/pubsign-go"
 )
 
 func main() {
-	res, err := pubsign.CheckLiveDomain(context.Background(), "pubsign.org")
-	if err != nil {
-		log.Fatal(err)
-	}
-	fmt.Println(res.OK, res.DNSSECAd, res.Kid)
+	res, err := pubsign.Verify(pubsign.VerifyInput{
+		Method:  "GET",
+		URL:     "https://example.com/.well-known/answers",
+		Headers: headers,
+		Body:    body,
+		DNS:     dnsTxt,
+		JWKS:    jwksJSON,
+	})
+	fmt.Println(res.Valid, err)
 }
 ```
 
-### Offline Cryptographic Check (Zero Network Calls)
+## Testing
 
-```go
-res := pubsign.CheckResponse(pubsign.ResponseInput{
-	Domain:    "example.com",
-	DNSTxt:    dnsTxt,
-	JWKSDoc:   jwksDoc,
-	Authority: "example.com",
-	Path:      "/.well-known/pubsign",
-	Headers:   headers,
-	Body:      bodyBytes,
-})
-fmt.Println(res.OK, res.Error)
+```sh
+go test ./...
 ```
 
-## Run Conformance Tests
+## Documentation & Support
 
-```bash
-go test -v -race ./...
-```
+- Specification & guides: https://pubsign.org
+- Conformance suite: [`conformance/`](conformance/)
+- Security disclosures: [Security Policy](https://github.com/pubsign/.github/blob/main/SECURITY.md)
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE).
